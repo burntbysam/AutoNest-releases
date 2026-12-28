@@ -18,7 +18,7 @@ The file is not signed, so the first time Windows warns twice. When Edge says th
 
 ## Using it
 
-1. **Only once on every PC:** drop in any .LST that Boost posted for a job with part numbers on it. AutoNest reads from it where Boost keeps the template of its letters.
+1. **Only once on every PC:** drop in any .LST that Boost posted for a job with part numbers on it. AutoNest reads from it where Boost keeps the template of its letters. At the bottom of the page you can see that place and change it.
 2. Drop in the DXFs, one by one or a whole folder, and type the quantities. A parts list (.csv: part, quantity) fills them in.
 3. Type a job name, choose the thickness, and press **Nest**. It takes about a minute. Every sheet is read back and checked. When anything is wrong, nothing is written, and the page says why.
 4. In Boost, use **Import and summarize** with the sheets it names and no others. Do not click BOOST or Optimize. Create the job, simulate it and post it.
