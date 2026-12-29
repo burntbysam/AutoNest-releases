@@ -1,0 +1,75 @@
+name: Put AutoNest.exe on the release
+
+# Kept in the private repository. packaging/publish.py pushes it to the branch "publish" of the public one, together with a checked build: the exe, latest.json and the text of the release.
+# This puts them on the release, where installed copies look for a new version. Nothing is built here. Started again after it broke off, it does the whole thing once more.
+
+on:
+  push:
+    branches: [publish]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: windows-latest-build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check the exe against latest.json, and that nothing newer is out
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, sys, time
+          order = lambda m: (tuple(map(int, re.findall(r"\d+", m["version"])[:3])), int(re.match(r"\d+", m["build_id"])[0]))
+          m = json.load(open("latest.json", encoding="utf-8")); d = open("AutoNest.exe", "rb").read()
+          url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['TAG']}/AutoNest.exe"
+          bad = [n for n, ok in (("checksum", hashlib.sha256(d).hexdigest() == m["sha256"]), ("size", len(d) == m["size"]), ("address", m["url"].lower() == url.lower())) if not ok]
+          if bad: sys.exit("not published, wrong: " + ", ".join(bad))
+          def ask(*a):
+              """only a clear "not found" means that nothing is out. Any other trouble is tried again, and then it stops: an older build must not go over a newer one"""
+              for n in range(5):
+                  r = subprocess.run(["gh", "api", *a], capture_output=True)
+                  if r.returncode == 0: return r.stdout
+                  if b"HTTP 404" in r.stderr: return None
+                  time.sleep(4 * n + 4)
+              sys.exit("not published: nobody can say what is out")
+          base = f"repos/{os.environ['GITHUB_REPOSITORY']}/releases"; rel = ask(f"{base}/tags/{os.environ['TAG']}")
+          for a in json.loads(rel)["assets"] if rel else []:
+              if a["name"] == "latest.json":
+                  now = ask(f"{base}/assets/{a['id']}", "-H", "Accept: application/octet-stream")
+                  if now is None or order(json.loads(now)) > order(m): sys.exit("not published: a newer one is out, or it is being changed right now")
+          print(m["version"], m["build_id"])
+          PY
+
+      - name: Put it on the release
+        run: |
+          again() { for n in 1 2 3 4 5; do "$@" && return 0; sleep $((n * 4)); done; echo "gave up: $*"; exit 1; }
+          id() { gh api "repos/$GH_REPO/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$1\") | .id"; }
+          gone() { local i; i=$(id "$1") || return 1; [ -z "$i" ] || gh api -X DELETE "repos/$GH_REPO/releases/assets/$i"; }
+          named() { local i j; i=$(id "$1") || return 1; if [ -n "$i" ]; then gh api -X PATCH "repos/$GH_REPO/releases/assets/$i" -f name="$2" > /dev/null; else j=$(id "$2") && [ -n "$j" ]; fi; }
+          made() { gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --target main --title "AutoNest for Windows" --notes-file RELEASE.md --latest; }
+          again made
+          # The new files come up beside the old ones, under other names. The change itself then takes seconds. At no moment is there a latest.json with an exe that does not belong to it
+          mkdir next; cp AutoNest.exe next/AutoNest.next.exe; cp latest.json next/latest.next.json
+          again gh release upload "$TAG" next/AutoNest.next.exe --clobber
+          again gh release upload "$TAG" next/latest.next.json --clobber
+          again gone latest.json
+          again gone AutoNest.exe
+          again named AutoNest.next.exe AutoNest.exe
+          again named latest.next.json latest.json
+          again gh release edit "$TAG" --title "AutoNest for Windows" --notes-file RELEASE.md --latest
+
+      - name: Read it back
+        run: |
+          for n in 1 2 3 4 5; do rm -rf back; mkdir back; gh release download "$TAG" --dir back --pattern AutoNest.exe --pattern latest.json && cmp back/AutoNest.exe AutoNest.exe && cmp back/latest.json latest.json && exit 0; sleep 10; done; exit 1
